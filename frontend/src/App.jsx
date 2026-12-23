@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Activity, Radio, Trophy, MessageCircle } from "lucide-react";
 import socket from "./services/socket";
 import "./App.css";
@@ -11,37 +11,226 @@ function App() {
     overs: "0.0"
   });
 
-  const [commentary, setCommentary] = useState("Waiting for match updates...");
+  const [commentary, setCommentary] = useState(
+    "Waiting for match updates..."
+  );
+
   const [recentBalls, setRecentBalls] = useState([]);
   const [connected, setConnected] = useState(false);
 
+  // Remember the last received ball
+  const lastSeqRef = useRef(0);
+
+  // Store live balls while history is loading
+  const pendingLiveRef = useRef([]);
+  const historyReadyRef = useRef(false);
+  const requestedSinceRef = useRef(0);
+
   useEffect(() => {
-    socket.on("connect", () => setConnected(true));
-    socket.on("disconnect", () => setConnected(false));
+    let active = true;
 
-    socket.emit("joinMatch", "demo");
+    // Calculate score from saved deliveries
+    function calculateScore(balls) {
+      if (balls.length === 0) return null;
 
-    socket.on("ballUpdate", (data) => {
+      const latestInnings = Math.max(
+        ...balls.map(ball => ball.innings || 1)
+      );
+
+      const currentBalls = balls.filter(
+        ball => (ball.innings || 1) === latestInnings
+      );
+
+      const runs = currentBalls.reduce(
+        (sum, ball) => sum + ball.totalRuns,
+        0
+      );
+
+      const wickets = currentBalls.filter(
+        ball => ball.wicket
+      ).length;
+
+      const legalBalls = currentBalls.filter(
+        ball => !ball.isWide && !ball.isNoBall
+      ).length;
+
+      return {
+        runs,
+        wickets,
+        overs: `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`
+      };
+    }
+
+    // Update recent deliveries
+    function updateRecentBalls(balls) {
+      setRecentBalls(previous => {
+        const combined = [...previous, ...balls];
+
+        const unique = Array.from(
+          new Map(
+            combined.map(ball => [ball.seq, ball])
+          ).values()
+        );
+
+        return unique
+          .sort((a, b) => b.seq - a.seq)
+          .slice(0, 12);
+      });
+    }
+
+    // Process one new live delivery
+    function handleBallUpdate(data) {
+      const ball = data.ball;
+
+      if (!ball || ball.seq <= lastSeqRef.current) {
+        return;
+      }
+
+      lastSeqRef.current = ball.seq;
+
       setScore(data.score);
-      setCommentary(data.ball.commentary);
+      setCommentary(ball.commentary);
 
-      setRecentBalls((previous) => [
-        data.ball,
-        ...previous
-      ].slice(0, 12));
-    });
+      updateRecentBalls([ball]);
+    }
+
+    // Start or restart match replay
+    function joinMatch() {
+      historyReadyRef.current = false;
+      pendingLiveRef.current = [];
+
+      requestedSinceRef.current = lastSeqRef.current;
+
+      socket.emit("joinMatch", {
+        matchId: "demo",
+        since: lastSeqRef.current
+      });
+
+      console.log(
+        "Requesting deliveries after:",
+        lastSeqRef.current
+      );
+    }
+
+    // Connection status
+    function handleConnect() {
+      if (!active) return;
+
+      setConnected(true);
+      joinMatch();
+    }
+
+    function handleDisconnect() {
+      setConnected(false);
+      historyReadyRef.current = false;
+    }
+
+    // Receive saved and missed deliveries
+    function handleBallHistory(data) {
+      if (!active) return;
+
+      const history = data.balls || [];
+
+      const pending = pendingLiveRef.current;
+
+      // Merge history and live deliveries
+      const combined = Array.from(
+        new Map(
+          [...history, ...pending].map(
+            ball => [ball.seq, ball]
+          )
+        ).values()
+      ).sort((a, b) => a.seq - b.seq);
+
+      const highestHistorySeq = history.reduce(
+        (max, ball) => Math.max(max, ball.seq),
+        requestedSinceRef.current
+      );
+
+      if (requestedSinceRef.current === 0) {
+        // First page load: restore complete score
+        const restoredScore = calculateScore(combined);
+
+        if (restoredScore) {
+          setScore(restoredScore);
+        }
+      }
+
+      // Update latest sequence
+      if (combined.length > 0) {
+        lastSeqRef.current = Math.max(
+          lastSeqRef.current,
+          ...combined.map(ball => ball.seq)
+        );
+
+        const latestBall = combined[combined.length - 1];
+        setCommentary(latestBall.commentary);
+
+        updateRecentBalls(combined);
+      }
+
+      // Use score from the latest live event, if available
+      const latestPending = pending
+        .filter(ball => ball.seq > highestHistorySeq)
+        .sort((a, b) => b.seq - a.seq)[0];
+
+      if (latestPending) {
+        const liveUpdate = pendingLiveRef.current.find(
+          item => item.ball.seq === latestPending.seq
+        );
+
+        if (liveUpdate) {
+          setScore(liveUpdate.score);
+        }
+      }
+
+      pendingLiveRef.current = [];
+      historyReadyRef.current = true;
+
+      console.log(
+        "Ball history loaded. Last sequence:",
+        lastSeqRef.current
+      );
+    }
+
+    // Receive live updates
+    function handleLiveUpdate(data) {
+      if (!historyReadyRef.current) {
+        pendingLiveRef.current.push(data);
+        return;
+      }
+
+      handleBallUpdate(data);
+    }
+
+    function handleReplayError(error) {
+      console.error("Replay error:", error.message);
+    }
+
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("ballHistory", handleBallHistory);
+    socket.on("ballUpdate", handleLiveUpdate);
+    socket.on("replayError", handleReplayError);
+
+    if (socket.connected) {
+      handleConnect();
+    }
 
     return () => {
-      socket.off("connect");
-      socket.off("disconnect");
-      socket.off("ballUpdate");
+      active = false;
+
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("ballHistory", handleBallHistory);
+      socket.off("ballUpdate", handleLiveUpdate);
+      socket.off("replayError", handleReplayError);
     };
   }, []);
 
   return (
     <div className="app">
 
-      {/* Navigation */}
       <nav className="navbar">
         <div className="logo">
           <span>🏏</span> Krikbuzz
@@ -62,7 +251,6 @@ function App() {
 
       <main className="container" id="home">
 
-        {/* Page heading */}
         <section className="welcome">
           <div>
             <p className="eyebrow">YOUR CRICKET CENTRE</p>
@@ -75,7 +263,6 @@ function App() {
           </div>
         </section>
 
-        {/* Main score card */}
         <section className="score-card" id="score">
 
           <div className="match-heading">
@@ -118,8 +305,10 @@ function App() {
 
             <div>
               <span>Legal balls</span>
-              <strong>{Math.floor(Number(score.overs.split(".")[0]) * 6) +
-                Number(score.overs.split(".")[1])}</strong>
+              <strong>
+                {Math.floor(Number(score.overs.split(".")[0]) * 6) +
+                  Number(score.overs.split(".")[1])}
+              </strong>
             </div>
 
             <div>
@@ -136,10 +325,8 @@ function App() {
 
         </section>
 
-        {/* Bottom dashboard */}
         <section className="dashboard-grid">
 
-          {/* Commentary */}
           <div className="panel" id="commentary">
             <div className="panel-heading">
               <h2><MessageCircle size={19} /> Live Commentary</h2>
@@ -156,15 +343,18 @@ function App() {
             </div>
           </div>
 
-          {/* Recent balls */}
           <div className="panel">
             <div className="panel-heading">
               <h2><Activity size={19} /> Recent Deliveries</h2>
-              <span className="delivery-count">{recentBalls.length} balls</span>
+              <span className="delivery-count">
+                {recentBalls.length} balls
+              </span>
             </div>
 
             {recentBalls.length === 0 ? (
-              <p className="empty-message">Waiting for deliveries...</p>
+              <p className="empty-message">
+                Waiting for deliveries...
+              </p>
             ) : (
               <div className="ball-list">
                 {recentBalls.map((ball) => (

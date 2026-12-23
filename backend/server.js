@@ -1,10 +1,11 @@
-
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import http from "http";
 import { Server } from "socket.io";
 
+import Ball from "./models/Ball.js";
+import matchRoutes from "./routes/matchRoutes.js";
 import connectDB from "./config/db.js";
 import { startDemoMatchSimulator } from "./services/matchSimulator.js";
 
@@ -25,32 +26,81 @@ const PORT = process.env.PORT || 5000;
 app.use(cors());
 app.use(express.json());
 
+app.use("/api/matches", matchRoutes);
+
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok" });
 });
 
+// Socket.IO connection
 io.on("connection", (socket) => {
   console.log("Frontend connected:", socket.id);
 
-  socket.on("joinMatch", (matchId) => {
-    socket.join(matchId);
-    console.log("Joined match:", matchId);
+  socket.on("joinMatch", async (request) => {
+    try {
+      const matchId =
+        typeof request === "string"
+          ? request
+          : request.matchId;
+
+      const since =
+        typeof request === "string"
+          ? 0
+          : Number(request.since || 0);
+
+      if (
+        !matchId ||
+        !Number.isInteger(since) ||
+        since < 0
+      ) {
+        socket.emit("replayError", {
+          message: "Invalid match ID or sequence number"
+        });
+        return;
+      }
+
+      socket.join(matchId);
+
+      console.log(
+        `Joined ${matchId}, replaying after sequence ${since}`
+      );
+
+      const balls = await Ball.find({
+        matchId,
+        seq: { $gt: since }
+      }).sort({ seq: 1 }).lean();
+
+      socket.emit("ballHistory", { balls });
+
+      console.log(
+        `Sent ${balls.length} previous deliveries`
+      );
+
+    } catch (error) {
+      console.error("Replay error:", error.message);
+
+      socket.emit("replayError", {
+        message: "Could not retrieve previous deliveries"
+      });
+    }
   });
 
   socket.on("disconnect", () => {
-    console.log("Frontend disconnected");
+    console.log("Frontend disconnected:", socket.id);
   });
 });
 
+// Start server
 const startServer = async () => {
   try {
     await connectDB();
 
-    // Pass Socket.IO to the simulator
-    startDemoMatchSimulator(io);
+    await startDemoMatchSimulator(io);
 
     server.listen(PORT, () => {
-      console.log(`Krikbuzz Live server running on port ${PORT}`);
+      console.log(
+        `Krikbuzz Live server running on port ${PORT}`
+      );
     });
 
   } catch (error) {
