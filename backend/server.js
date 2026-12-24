@@ -3,7 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import http from "http";
 import { Server } from "socket.io";
-
+import cricketRoutes from "./routes/cricketRoutes.js";
 import Ball from "./models/Ball.js";
 import matchRoutes from "./routes/matchRoutes.js";
 import connectDB from "./config/db.js";
@@ -27,6 +27,7 @@ app.use(cors());
 app.use(express.json());
 
 app.use("/api/matches", matchRoutes);
+app.use("/api/cricket", cricketRoutes);
 
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok" });

@@ -1,6 +1,12 @@
 
 import { useEffect, useRef, useState } from "react";
-import { Activity, Radio, Trophy, MessageCircle } from "lucide-react";
+import {
+  Activity,
+  Radio,
+  Trophy,
+  MessageCircle
+} from "lucide-react";
+
 import socket from "./services/socket";
 import "./App.css";
 
@@ -17,6 +23,7 @@ function App() {
 
   const [recentBalls, setRecentBalls] = useState([]);
   const [connected, setConnected] = useState(false);
+  const [match, setMatch] = useState(null);
 
   // Remember the last received ball
   const lastSeqRef = useRef(0);
@@ -26,6 +33,25 @@ function App() {
   const historyReadyRef = useRef(false);
   const requestedSinceRef = useRef(0);
 
+  // Fetch match details from MongoDB
+  useEffect(() => {
+    fetch("http://localhost:5000/api/matches/demo")
+      .then(response => {
+        if (!response.ok) {
+          throw new Error("Failed to fetch match");
+        }
+        return response.json();
+      })
+      .then(data => {
+        setMatch(data);
+        console.log("Match details:", data);
+      })
+      .catch(error => {
+        console.error("Match fetch error:", error);
+      });
+  }, []);
+
+  // Socket.IO live updates and ball history
   useEffect(() => {
     let active = true;
 
@@ -130,7 +156,6 @@ function App() {
       if (!active) return;
 
       const history = data.balls || [];
-
       const pending = pendingLiveRef.current;
 
       // Merge history and live deliveries
@@ -164,6 +189,7 @@ function App() {
         );
 
         const latestBall = combined[combined.length - 1];
+
         setCommentary(latestBall.commentary);
 
         updateRecentBalls(combined);
@@ -268,8 +294,17 @@ function App() {
           <div className="match-heading">
             <div>
               <span className="live-label">● LIVE MATCH</span>
-              <h2>Demo Match</h2>
-              <p>Practice match · First innings</p>
+              <h2>
+                {match
+                  ? `${match.teamA} vs ${match.teamB}`
+                  : "Loading match..."}
+              </h2>
+              <p>
+                {match
+                  ? `${match.matchType} · ${match.status}`
+                  : "Fetching match details..."}
+              </p>
+              {match && <p>{match.venue}</p>}
             </div>
 
             <Trophy size={30} className="trophy-icon" />
@@ -279,8 +314,12 @@ function App() {
 
             <div className="team">
               <div className="team-icon">🏏</div>
-              <h3>TEAM A</h3>
-              <p>Batting</p>
+              <h3>{match?.teamA || "TEAM A"}</h3>
+              <p>
+                {match?.battingTeam === "teamA"
+                  ? "Batting"
+                  : "Team"}
+              </p>
             </div>
 
             <div className="score-display">
@@ -291,8 +330,12 @@ function App() {
 
             <div className="team">
               <div className="team-icon">🏏</div>
-              <h3>TEAM B</h3>
-              <p>Bowling</p>
+              <h3>{match?.teamB || "TEAM B"}</h3>
+              <p>
+                {match?.bowlingTeam === "teamB"
+                  ? "Bowling"
+                  : "Team"}
+              </p>
             </div>
 
           </div>
@@ -300,7 +343,7 @@ function App() {
           <div className="score-footer">
             <div>
               <span>Match ID</span>
-              <strong>DEMO</strong>
+              <strong>{match?.matchId || "DEMO"}</strong>
             </div>
 
             <div>
@@ -329,7 +372,9 @@ function App() {
 
           <div className="panel" id="commentary">
             <div className="panel-heading">
-              <h2><MessageCircle size={19} /> Live Commentary</h2>
+              <h2>
+                <MessageCircle size={19} /> Live Commentary
+              </h2>
               <span className="live-label">LIVE</span>
             </div>
 
@@ -345,7 +390,9 @@ function App() {
 
           <div className="panel">
             <div className="panel-heading">
-              <h2><Activity size={19} /> Recent Deliveries</h2>
+              <h2>
+                <Activity size={19} /> Recent Deliveries
+              </h2>
               <span className="delivery-count">
                 {recentBalls.length} balls
               </span>

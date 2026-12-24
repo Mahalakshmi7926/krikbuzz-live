@@ -2,7 +2,9 @@
 import express from "express";
 import Ball from "../models/Ball.js";
 import Match from "../models/Match.js";
+
 const router = express.Router();
+
 // Get all matches
 router.get("/", async (req, res) => {
   try {
@@ -14,6 +16,28 @@ router.get("/", async (req, res) => {
     });
   }
 });
+
+// Get match by ID
+router.get("/:id", async (req, res) => {
+  try {
+    const match = await Match.findOne({
+      matchId: req.params.id
+    });
+
+    if (!match) {
+      return res.status(404).json({
+        message: "Match not found"
+      });
+    }
+
+    res.json(match);
+  } catch (error) {
+    res.status(500).json({
+      message: "Failed to retrieve match"
+    });
+  }
+});
+
 // Get ball-by-ball history
 router.get("/:id/balls", async (req, res) => {
   try {
@@ -32,7 +56,6 @@ router.get("/:id/balls", async (req, res) => {
     }).sort({ seq: 1 });
 
     res.json({ balls });
-
   } catch (error) {
     res.status(500).json({
       message: "Failed to retrieve ball history"
