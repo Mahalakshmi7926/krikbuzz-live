@@ -382,3 +382,159 @@ footer {
     gap: 10px;
   }
 }
+/* REAL CRICKET MATCHES */
+
+.real-matches {
+  margin-bottom: 25px;
+}
+
+.real-match-list {
+  display: grid;
+  gap: 15px;
+}
+
+.real-match-item {
+  padding: 16px;
+  border: 1px solid #293746;
+  border-radius: 12px;
+  background: #1c2a36;
+}
+
+.real-match-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.real-match-heading strong {
+  font-size: 15px;
+}
+
+.real-score-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+}
+
+.real-match-status {
+  margin-top: 10px;
+  color: #96a4b3;
+  font-size: 13px;
+}
+.real-match-item {
+  cursor: pointer;
+  transition: border-color 0.2s ease;
+}
+
+.real-match-item:hover,
+.real-match-item.selected-match {
+  border-color: #4adea3;
+}
+
+.selected-match {
+  box-shadow: 0 0 0 1px rgba(74, 222, 163, 0.2);
+}
+
+.selected-label {
+  display: inline-block;
+  margin-top: 10px;
+  color: #4adea3;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* MATCH FILTERS */
+
+.match-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0;
+}
+
+.filter-btn {
+  padding: 9px 18px;
+  border: 1px solid #293746;
+  border-radius: 20px;
+  background: #1c2a36;
+  color: #f5f7fa;
+  cursor: pointer;
+  font-size: 13px;
+  transition: 0.2s ease;
+}
+
+.filter-btn:hover {
+  border-color: #4adea3;
+}
+
+.filter-btn.active-filter {
+  background: #4adea3;
+  color: #0b1118;
+  border-color: #4adea3;
+  font-weight: 700;
+}
+/* MATCH PREDICTIONS */
+.predictions-panel {
+  margin-top: 25px;
+}
+
+.prediction-description {
+  color: #aab4c0;
+  font-size: 14px;
+  margin: 12px 0 20px;
+}
+
+.prediction-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prediction-form label {
+  color: #e5eaf0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.prediction-form select {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid #344252;
+  border-radius: 8px;
+  background: #111c28;
+  color: #ffffff;
+  font-size: 14px;
+  outline: none;
+}
+
+.prediction-submit {
+  margin-top: 8px;
+  padding: 13px;
+  border: none;
+  border-radius: 8px;
+  background: #16a36a;
+  color: white;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.prediction-submit:hover {
+  background: #118456;
+}
+
+.prediction-message {
+  color: #35d58a;
+  font-size: 14px;
+  margin-top: 5px;
+}
+
+.prediction-count {
+  color: #9ba8b7;
+  font-size: 12px;
+  margin-top: 5px;
+}

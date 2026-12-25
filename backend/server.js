@@ -8,7 +8,8 @@ import Ball from "./models/Ball.js";
 import matchRoutes from "./routes/matchRoutes.js";
 import connectDB from "./config/db.js";
 import { startDemoMatchSimulator } from "./services/matchSimulator.js";
-
+import predictionRoutes from "./routes/predictionRoutes.js";
+import leaderboardRoutes from "./routes/leaderboardRoutes.js";
 dotenv.config();
 
 const app = express();
@@ -28,7 +29,8 @@ app.use(express.json());
 
 app.use("/api/matches", matchRoutes);
 app.use("/api/cricket", cricketRoutes);
-
+app.use("/api/predictions", predictionRoutes);
+app.use("/api/leaderboard", leaderboardRoutes);
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok" });
 });

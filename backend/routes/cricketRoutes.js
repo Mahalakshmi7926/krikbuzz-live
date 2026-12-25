@@ -3,9 +3,31 @@ import express from "express";
 
 const router = express.Router();
 
+let cachedMatches = null;
+let lastFetchedAt = 0;
+
+const CACHE_DURATION = 20 * 60 * 1000;
+
 router.get("/current", async (req, res) => {
   try {
+    // Return cached matches if still fresh
+    if (
+      cachedMatches &&
+      Date.now() - lastFetchedAt < CACHE_DURATION
+    ) {
+      return res.json({
+        matches: cachedMatches,
+        cached: true
+      });
+    }
+
     const apiKey = process.env.CRICKET_API_KEY;
+
+    if (!apiKey) {
+      return res.status(500).json({
+        message: "Cricket API key is missing"
+      });
+    }
 
     const url = new URL(
       "https://api.cricapi.com/v1/currentMatches"
@@ -23,8 +45,12 @@ router.get("/current", async (req, res) => {
       });
     }
 
+    cachedMatches = result.data || [];
+    lastFetchedAt = Date.now();
+
     res.json({
-      matches: result.data || []
+      matches: cachedMatches,
+      cached: false
     });
 
   } catch (error) {

@@ -25,21 +25,120 @@ function App() {
   const [connected, setConnected] = useState(false);
   const [match, setMatch] = useState(null);
 
-  // Remember the last received ball
-  const lastSeqRef = useRef(0);
+  const [currentMatches, setCurrentMatches] = useState([]);
+  const [matchFilter, setMatchFilter] = useState("All");
+  const [selectedRealMatch, setSelectedRealMatch] = useState(null);
+  const [matchesLoading, setMatchesLoading] = useState(true);
+  const [matchesError, setMatchesError] = useState("");
 
-  // Store live balls while history is loading
+  const [predictedWinner, setPredictedWinner] = useState("");
+  const [predictedTossWinner, setPredictedTossWinner] = useState("");
+  const [predictionMessage, setPredictionMessage] = useState("");
+  const [predictionCount, setPredictionCount] = useState(0);
+
+  // Leaderboard state
+  const [leaderboard, setLeaderboard] = useState([]);
+
+  const lastSeqRef = useRef(0);
   const pendingLiveRef = useRef([]);
   const historyReadyRef = useRef(false);
   const requestedSinceRef = useRef(0);
 
-  // Fetch match details from MongoDB
+  // Fetch and refresh real cricket matches
+  useEffect(() => {
+    let active = true;
+
+    const fetchMatches = async () => {
+      try {
+        const response = await fetch(
+          "http://localhost:5000/api/cricket/current"
+        );
+
+        if (!response.ok) {
+          throw new Error("Failed to fetch cricket matches");
+        }
+
+        const data = await response.json();
+        const matches = data.matches || [];
+
+        if (active) {
+          setCurrentMatches(matches);
+
+          setSelectedRealMatch(previous => {
+            if (previous) {
+              const updatedMatch = matches.find(
+                item => item.id === previous.id
+              );
+
+              if (updatedMatch) return updatedMatch;
+            }
+
+            return (
+              matches.find(
+                item => item.matchStarted && !item.matchEnded
+              ) || matches[0] || null
+            );
+          });
+
+          setMatchesError("");
+          setMatchesLoading(false);
+
+          console.log("Real matches refreshed:", matches);
+        }
+      } catch (error) {
+        console.error("Cricket API error:", error);
+
+        if (active) {
+          setMatchesError("Unable to refresh cricket matches");
+          setMatchesLoading(false);
+        }
+      }
+    };
+
+    fetchMatches();
+
+    const interval = setInterval(
+      fetchMatches,
+      20 * 60 * 1000
+    );
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Fetch leaderboard from backend
+  useEffect(() => {
+    const fetchLeaderboard = async () => {
+      try {
+        const response = await fetch(
+          "http://localhost:5000/api/leaderboard"
+        );
+
+        if (!response.ok) {
+          throw new Error("Failed to fetch leaderboard");
+        }
+
+        const data = await response.json();
+
+        setLeaderboard(data.leaderboard || []);
+      } catch (error) {
+        console.error("Leaderboard error:", error);
+      }
+    };
+
+    fetchLeaderboard();
+  }, []);
+
+  // Fetch demo match details from MongoDB
   useEffect(() => {
     fetch("http://localhost:5000/api/matches/demo")
       .then(response => {
         if (!response.ok) {
           throw new Error("Failed to fetch match");
         }
+
         return response.json();
       })
       .then(data => {
@@ -55,7 +154,6 @@ function App() {
   useEffect(() => {
     let active = true;
 
-    // Calculate score from saved deliveries
     function calculateScore(balls) {
       if (balls.length === 0) return null;
 
@@ -87,7 +185,6 @@ function App() {
       };
     }
 
-    // Update recent deliveries
     function updateRecentBalls(balls) {
       setRecentBalls(previous => {
         const combined = [...previous, ...balls];
@@ -104,7 +201,6 @@ function App() {
       });
     }
 
-    // Process one new live delivery
     function handleBallUpdate(data) {
       const ball = data.ball;
 
@@ -120,7 +216,6 @@ function App() {
       updateRecentBalls([ball]);
     }
 
-    // Start or restart match replay
     function joinMatch() {
       historyReadyRef.current = false;
       pendingLiveRef.current = [];
@@ -138,7 +233,6 @@ function App() {
       );
     }
 
-    // Connection status
     function handleConnect() {
       if (!active) return;
 
@@ -151,17 +245,17 @@ function App() {
       historyReadyRef.current = false;
     }
 
-    // Receive saved and missed deliveries
     function handleBallHistory(data) {
       if (!active) return;
 
       const history = data.balls || [];
       const pending = pendingLiveRef.current;
 
-      // Merge history and live deliveries
+      const pendingBalls = pending.map(item => item.ball);
+
       const combined = Array.from(
         new Map(
-          [...history, ...pending].map(
+          [...history, ...pendingBalls].map(
             ball => [ball.seq, ball]
           )
         ).values()
@@ -173,7 +267,6 @@ function App() {
       );
 
       if (requestedSinceRef.current === 0) {
-        // First page load: restore complete score
         const restoredScore = calculateScore(combined);
 
         if (restoredScore) {
@@ -181,7 +274,6 @@ function App() {
         }
       }
 
-      // Update latest sequence
       if (combined.length > 0) {
         lastSeqRef.current = Math.max(
           lastSeqRef.current,
@@ -191,23 +283,15 @@ function App() {
         const latestBall = combined[combined.length - 1];
 
         setCommentary(latestBall.commentary);
-
         updateRecentBalls(combined);
       }
 
-      // Use score from the latest live event, if available
       const latestPending = pending
-        .filter(ball => ball.seq > highestHistorySeq)
-        .sort((a, b) => b.seq - a.seq)[0];
+        .filter(item => item.ball.seq > highestHistorySeq)
+        .sort((a, b) => b.ball.seq - a.ball.seq)[0];
 
       if (latestPending) {
-        const liveUpdate = pendingLiveRef.current.find(
-          item => item.ball.seq === latestPending.seq
-        );
-
-        if (liveUpdate) {
-          setScore(liveUpdate.score);
-        }
+        setScore(latestPending.score);
       }
 
       pendingLiveRef.current = [];
@@ -219,7 +303,6 @@ function App() {
       );
     }
 
-    // Receive live updates
     function handleLiveUpdate(data) {
       if (!historyReadyRef.current) {
         pendingLiveRef.current.push(data);
@@ -254,6 +337,108 @@ function App() {
     };
   }, []);
 
+  // Filter real cricket matches
+  const filteredMatches = currentMatches.filter((item) => {
+    if (matchFilter === "All") return true;
+
+    if (matchFilter === "Live") {
+      return item.matchStarted && !item.matchEnded;
+    }
+
+    if (matchFilter === "Completed") {
+      return item.matchEnded;
+    }
+
+    if (matchFilter === "Upcoming") {
+      return !item.matchStarted && !item.matchEnded;
+    }
+
+    return true;
+  });
+
+  // Selected real match information
+  const selectedScore =
+    selectedRealMatch?.score?.length
+      ? selectedRealMatch.score[
+          selectedRealMatch.score.length - 1
+        ]
+      : null;
+
+  const selectedTeams = selectedRealMatch?.teams || [];
+
+  const fallbackTeams =
+    selectedRealMatch?.name
+      ?.split(",")[0]
+      ?.split(" vs ") || [];
+
+  const teamA =
+    selectedTeams[0] || fallbackTeams[0] || "TEAM A";
+
+  const teamB =
+    selectedTeams[1] || fallbackTeams[1] || "TEAM B";
+
+  // Use real score when a real match is selected
+  const displayScore = selectedRealMatch
+    ? {
+        runs: selectedScore?.r ?? 0,
+        wickets: selectedScore?.w ?? 0,
+        overs: selectedScore?.o ?? "0.0"
+      }
+    : score;
+
+  const oversText = String(displayScore.overs);
+  const [overPart, ballPart = "0"] = oversText.split(".");
+  const legalBalls =
+    Number(overPart) * 6 + Number(ballPart);
+
+  const runRate =
+    legalBalls > 0
+      ? (
+          displayScore.runs / (legalBalls / 6)
+        ).toFixed(2)
+      : "0.00";
+
+  // Submit prediction
+  const handleSubmitPrediction = async () => {
+    if (!predictedWinner || !predictedTossWinner) {
+      setPredictionMessage("Please select both predictions.");
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        "http://localhost:5000/api/predictions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            matchId: selectedRealMatch?.id || "demo",
+            predictedWinner,
+            predictedTossWinner
+          })
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Prediction failed");
+      }
+
+      setPredictionMessage("Prediction submitted successfully!");
+
+      setPredictionCount(previous => previous + 1);
+
+      setPredictedWinner("");
+      setPredictedTossWinner("");
+
+    } catch (error) {
+      setPredictionMessage(error.message);
+    }
+  };
+
   return (
     <div className="app">
 
@@ -285,26 +470,153 @@ function App() {
           </div>
 
           <div className="live-tag">
-            <Radio size={17} /> LIVE DEMO
+            <Radio size={17} />
+            {selectedRealMatch ? "REAL MATCH" : "LIVE DEMO"}
           </div>
         </section>
 
+        {/* REAL CRICKET MATCHES */}
+        <section className="panel real-matches">
+          <div className="panel-heading">
+            <h2>
+              <Activity size={19} /> Real Cricket Matches
+            </h2>
+
+            <span className="live-label">CRICKETDATA</span>
+          </div>
+
+          {/* MATCH FILTER BUTTONS */}
+          <div className="match-filters">
+            {["All", "Live", "Completed", "Upcoming"].map(filter => (
+              <button
+                key={filter}
+                className={`filter-btn ${
+                  matchFilter === filter ? "active-filter" : ""
+                }`}
+                onClick={() => setMatchFilter(filter)}
+              >
+                {filter}
+              </button>
+            ))}
+          </div>
+
+          {matchesLoading ? (
+            <p className="empty-message">
+              Loading real matches...
+            </p>
+          ) : matchesError ? (
+            <p className="empty-message">
+              {matchesError}
+            </p>
+          ) : currentMatches.length === 0 ? (
+            <p className="empty-message">
+              No matches available.
+            </p>
+          ) : filteredMatches.length === 0 ? (
+            <p className="empty-message">
+              No {matchFilter.toLowerCase()} matches available.
+            </p>
+          ) : (
+            <div className="real-match-list">
+              {filteredMatches.map((item, index) => {
+                const isLive =
+                  item.matchStarted && !item.matchEnded;
+
+                const isSelected =
+                  selectedRealMatch?.id === item.id;
+
+                return (
+                  <div
+                    className={`real-match-item ${
+                      isSelected ? "selected-match" : ""
+                    }`}
+                    key={item.id || index}
+                    onClick={() => setSelectedRealMatch(item)}
+                  >
+                    <div className="real-match-heading">
+                      <strong>{item.name}</strong>
+
+                      <span className={
+                        isLive ? "live-label" : "delivery-count"
+                      }>
+                        {isLive
+                          ? "● LIVE"
+                          : item.matchEnded
+                            ? "COMPLETED"
+                            : "UPCOMING"}
+                      </span>
+                    </div>
+
+                    {item.score?.length > 0 ? (
+                      item.score.map((inning, i) => (
+                        <div className="real-score-row" key={i}>
+                          <span>{inning.inning}</span>
+
+                          <strong>
+                            {inning.r}/{inning.w} ({inning.o} overs)
+                          </strong>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="empty-message">
+                        Score not available yet.
+                      </p>
+                    )}
+
+                    <p className="real-match-status">
+                      {item.status}
+                    </p>
+
+                    {isSelected && (
+                      <span className="selected-label">
+                        Selected for scoreboard
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* MAIN SCOREBOARD */}
         <section className="score-card" id="score">
 
           <div className="match-heading">
             <div>
-              <span className="live-label">● LIVE MATCH</span>
+              <span className="live-label">
+                ● {selectedRealMatch
+                  ? selectedRealMatch.matchEnded
+                    ? "COMPLETED MATCH"
+                    : selectedRealMatch.matchStarted
+                      ? "LIVE MATCH"
+                      : "UPCOMING MATCH"
+                  : "LIVE DEMO"}
+              </span>
+
               <h2>
-                {match
-                  ? `${match.teamA} vs ${match.teamB}`
-                  : "Loading match..."}
+                {selectedRealMatch
+                  ? selectedRealMatch.name
+                  : match
+                    ? `${match.teamA} vs ${match.teamB}`
+                    : "Loading match..."}
               </h2>
+
               <p>
-                {match
-                  ? `${match.matchType} · ${match.status}`
-                  : "Fetching match details..."}
+                {selectedRealMatch
+                  ? `${selectedRealMatch.matchType || "Cricket"} · ${selectedRealMatch.status}`
+                  : match
+                    ? `${match.matchType} · ${match.status}`
+                    : "Fetching match details..."}
               </p>
-              {match && <p>{match.venue}</p>}
+
+              {selectedRealMatch?.venue && (
+                <p>{selectedRealMatch.venue}</p>
+              )}
+
+              {!selectedRealMatch && match && (
+                <p>{match.venue}</p>
+              )}
             </div>
 
             <Trophy size={30} className="trophy-icon" />
@@ -314,25 +626,41 @@ function App() {
 
             <div className="team">
               <div className="team-icon">🏏</div>
-              <h3>{match?.teamA || "TEAM A"}</h3>
+
+              <h3>
+                {selectedRealMatch ? teamA : match?.teamA || "TEAM A"}
+              </h3>
+
               <p>
-                {match?.battingTeam === "teamA"
-                  ? "Batting"
-                  : "Team"}
+                {selectedRealMatch
+                  ? "Team"
+                  : match?.battingTeam === "teamA"
+                    ? "Batting"
+                    : "Team"}
               </p>
             </div>
 
             <div className="score-display">
-              <h1>{score.runs}/{score.wickets}</h1>
-              <p>OVERS {score.overs}</p>
-              <span className="live-status">LIVE SCORE</span>
+              <h1>
+                {displayScore.runs}/{displayScore.wickets}
+              </h1>
+
+              <p>OVERS {displayScore.overs}</p>
+
+              <span className="live-status">
+                {selectedRealMatch ? "REAL SCORE" : "DEMO SCORE"}
+              </span>
             </div>
 
             <div className="team">
               <div className="team-icon">🏏</div>
-              <h3>{match?.teamB || "TEAM B"}</h3>
+
+              <h3>
+                {selectedRealMatch ? teamB : match?.teamB || "TEAM B"}
+              </h3>
+
               <p>
-                {match?.bowlingTeam === "teamB"
+                {selectedRealMatch ? "Team" : match?.bowlingTeam === "teamB"
                   ? "Bowling"
                   : "Team"}
               </p>
@@ -341,33 +669,128 @@ function App() {
           </div>
 
           <div className="score-footer">
+
             <div>
               <span>Match ID</span>
-              <strong>{match?.matchId || "DEMO"}</strong>
+
+              <strong>
+                {selectedRealMatch?.id || match?.matchId || "DEMO"}
+              </strong>
             </div>
 
             <div>
               <span>Legal balls</span>
-              <strong>
-                {Math.floor(Number(score.overs.split(".")[0]) * 6) +
-                  Number(score.overs.split(".")[1])}
-              </strong>
+              <strong>{legalBalls}</strong>
             </div>
 
             <div>
               <span>Run rate</span>
-              <strong>
-                {Number(score.overs) > 0
-                  ? (score.runs /
-                    ((Number(score.overs.split(".")[0]) * 6 +
-                    Number(score.overs.split(".")[1])) / 6)).toFixed(2)
-                  : "0.00"}
-              </strong>
+              <strong>{runRate}</strong>
             </div>
+
           </div>
 
         </section>
 
+        {/* MATCH PREDICTIONS */}
+        <section className="panel predictions-panel">
+          <div className="panel-heading">
+            <h2>
+              <Trophy size={19} /> Match Predictions
+            </h2>
+
+            <span className="live-label">PREDICT & WIN</span>
+          </div>
+
+          <p className="prediction-description">
+            Predict the winner and toss winner of this match!
+          </p>
+
+          <div className="prediction-form">
+            <label>Who will win the match?</label>
+
+            <select
+              value={predictedWinner}
+              onChange={(e) => setPredictedWinner(e.target.value)}
+            >
+              <option value="">Select match winner</option>
+              <option value={teamA}>{teamA}</option>
+              <option value={teamB}>{teamB}</option>
+            </select>
+
+            <label>Who will win the toss?</label>
+
+            <select
+              value={predictedTossWinner}
+              onChange={(e) => setPredictedTossWinner(e.target.value)}
+            >
+              <option value="">Select toss winner</option>
+              <option value={teamA}>{teamA}</option>
+              <option value={teamB}>{teamB}</option>
+            </select>
+
+            <button
+              className="prediction-submit"
+              onClick={handleSubmitPrediction}
+            >
+              Submit Prediction
+            </button>
+
+            {predictionMessage && (
+              <p className="prediction-message">
+                {predictionMessage}
+              </p>
+            )}
+
+            <p className="prediction-count">
+              Predictions submitted this session: {predictionCount}
+            </p>
+          </div>
+        </section>
+
+        {/* LEADERBOARD */}
+        <section className="panel leaderboard-panel">
+          <div className="panel-heading">
+            <h2>
+              <Trophy size={19} /> Leaderboard
+            </h2>
+
+            <span className="live-label">TOP PLAYERS</span>
+          </div>
+
+          {leaderboard.length === 0 ? (
+            <p className="empty-message">
+              No leaderboard entries yet. Start predicting!
+            </p>
+          ) : (
+            <div className="leaderboard-list">
+              {leaderboard.map((player, index) => (
+                <div
+                  className="leaderboard-item"
+                  key={player._id}
+                >
+                  <span className="leaderboard-rank">
+                    #{index + 1}
+                  </span>
+
+                  <div className="leaderboard-player">
+                    <strong>{player.username}</strong>
+
+                    <span>
+                      {player.correctPredictions} correct predictions
+                    </span>
+                  </div>
+
+                  <strong className="leaderboard-points">
+                    {player.points} pts
+                  </strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* DEMO COMMENTARY AND BALL HISTORY */}
         <section className="dashboard-grid">
 
           <div className="panel" id="commentary">
@@ -375,14 +798,20 @@ function App() {
               <h2>
                 <MessageCircle size={19} /> Live Commentary
               </h2>
-              <span className="live-label">LIVE</span>
+
+              <span className="live-label">DEMO</span>
             </div>
 
             <div className="commentary-box">
               <div className="commentary-icon">🏏</div>
+
               <div>
-                <span className="commentary-label">LATEST DELIVERY</span>
+                <span className="commentary-label">
+                  LATEST DELIVERY
+                </span>
+
                 <h3>{commentary}</h3>
+
                 <p>Demo match ball update</p>
               </div>
             </div>
@@ -393,6 +822,7 @@ function App() {
               <h2>
                 <Activity size={19} /> Recent Deliveries
               </h2>
+
               <span className="delivery-count">
                 {recentBalls.length} balls
               </span>
@@ -404,10 +834,14 @@ function App() {
               </p>
             ) : (
               <div className="ball-list">
-                {recentBalls.map((ball) => (
+                {recentBalls.map(ball => (
                   <div className="ball-item" key={ball.seq}>
-                    <span className="ball-number">#{ball.seq}</span>
+                    <span className="ball-number">
+                      #{ball.seq}
+                    </span>
+
                     <span>{ball.commentary}</span>
+
                     <strong>
                       {ball.wicket ? "W" : `+${ball.totalRuns}`}
                     </strong>
@@ -421,7 +855,7 @@ function App() {
 
         <footer>
           <p>🏏 Krikbuzz Live</p>
-          <span>Live cricket experience · Demo data</span>
+          <span>Real cricket scores · Demo ball simulator</span>
         </footer>
 
       </main>
