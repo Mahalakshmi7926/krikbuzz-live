@@ -39,6 +39,14 @@ function App() {
   // Leaderboard state
   const [leaderboard, setLeaderboard] = useState([]);
 
+  // Fan chat state
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatUsername, setChatUsername] = useState("Guest");
+  const [chatInput, setChatInput] = useState("");
+  const [chatError, setChatError] = useState("");
+
+  const chatMatchId = selectedRealMatch?.id || "demo";
+
   const lastSeqRef = useRef(0);
   const pendingLiveRef = useRef([]);
   const historyReadyRef = useRef(false);
@@ -60,6 +68,58 @@ function App() {
 
         const data = await response.json();
         const matches = data.matches || [];
+
+        // Score predictions for completed matches
+        const completedMatches = matches.filter(
+          item => item.matchEnded === true
+        );
+
+        for (const item of completedMatches) {
+          try {
+            const scoringResponse = await fetch(
+              "http://localhost:5000/api/predictions/score-completed",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                  matchId: item.id,
+                  teams: item.teams,
+                  status: item.status,
+                  matchEnded: item.matchEnded
+                })
+              }
+            );
+
+            if (!scoringResponse.ok) {
+              console.error(
+                "Unable to score predictions for:",
+                item.name
+              );
+            }
+          } catch (scoringError) {
+            console.error("Prediction scoring error:", scoringError);
+          }
+        }
+
+        // Refresh leaderboard after completed-match scoring
+        if (completedMatches.length > 0) {
+          try {
+            const leaderboardResponse = await fetch(
+              "http://localhost:5000/api/leaderboard"
+            );
+
+            if (leaderboardResponse.ok) {
+              const leaderboardData = await leaderboardResponse.json();
+              if (active) {
+                setLeaderboard(leaderboardData.leaderboard || []);
+              }
+            }
+          } catch (leaderboardError) {
+            console.error("Leaderboard refresh error:", leaderboardError);
+          }
+        }
 
         if (active) {
           setCurrentMatches(matches);
@@ -130,6 +190,116 @@ function App() {
 
     fetchLeaderboard();
   }, []);
+
+  // Fan chat connection and message history
+  useEffect(() => {
+    let active = true;
+
+    setChatMessages([]);
+    setChatError("");
+
+    const joinChatRoom = () => {
+      socket.emit("joinChat", chatMatchId);
+    };
+
+    const fetchChatMessages = async () => {
+      try {
+        const response = await fetch(
+          `http://localhost:5000/api/chat/${encodeURIComponent(chatMatchId)}`
+        );
+
+        if (!response.ok) {
+          throw new Error("Failed to load chat");
+        }
+
+        const data = await response.json();
+
+        if (active) {
+          setChatMessages(previous => {
+            const combined = [
+              ...(data.messages || []),
+              ...previous
+            ];
+
+            return Array.from(
+              new Map(
+                combined.map(message => [
+                  message._id,
+                  message
+                ])
+              ).values()
+            ).sort(
+              (a, b) =>
+                new Date(a.createdAt) - new Date(b.createdAt)
+            );
+          });
+        }
+      } catch (error) {
+        console.error("Chat loading error:", error);
+
+        if (active) {
+          setChatError("Unable to load chat messages.");
+        }
+      }
+    };
+
+    const handleNewMessage = message => {
+      if (active && message.matchId === chatMatchId) {
+        setChatMessages(previous => {
+          if (previous.some(item => item._id === message._id)) {
+            return previous;
+          }
+
+          return [...previous, message];
+        });
+      }
+    };
+
+    const handleChatError = error => {
+      if (active) {
+        setChatError(error.message);
+      }
+    };
+
+    socket.on("connect", joinChatRoom);
+    socket.on("newMessage", handleNewMessage);
+    socket.on("chatError", handleChatError);
+
+    if (socket.connected) {
+      joinChatRoom();
+    }
+
+    fetchChatMessages();
+
+    return () => {
+      active = false;
+
+      socket.off("connect", joinChatRoom);
+      socket.off("newMessage", handleNewMessage);
+      socket.off("chatError", handleChatError);
+    };
+  }, [chatMatchId]);
+
+  // Send fan chat message
+  const handleSendChatMessage = () => {
+    const message = chatInput.trim();
+
+    if (!message) return;
+
+    if (!socket.connected) {
+      setChatError("Please wait for the server connection.");
+      return;
+    }
+
+    socket.emit("sendMessage", {
+      matchId: chatMatchId,
+      username: chatUsername.trim() || "Guest",
+      message
+    });
+
+    setChatInput("");
+    setChatError("");
+  };
 
   // Fetch demo match details from MongoDB
   useEffect(() => {
@@ -427,9 +597,46 @@ function App() {
         throw new Error(data.message || "Prediction failed");
       }
 
+      // Score immediately if this match has already been completed
+      if (selectedRealMatch?.matchEnded === true) {
+        try {
+          const scoringResponse = await fetch(
+            "http://localhost:5000/api/predictions/score-completed",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                matchId: selectedRealMatch.id,
+                teams: selectedRealMatch.teams,
+                status: selectedRealMatch.status,
+                matchEnded: selectedRealMatch.matchEnded
+              })
+            }
+          );
+
+          if (!scoringResponse.ok) {
+            console.error("Unable to score this prediction.");
+          }
+        } catch (scoringError) {
+          console.error("Prediction scoring error:", scoringError);
+        }
+      }
+
       setPredictionMessage("Prediction submitted successfully!");
 
       setPredictionCount(previous => previous + 1);
+
+      // Refresh leaderboard after prediction
+      const leaderboardResponse = await fetch(
+        "http://localhost:5000/api/leaderboard"
+      );
+
+      if (leaderboardResponse.ok) {
+        const leaderboardData = await leaderboardResponse.json();
+        setLeaderboard(leaderboardData.leaderboard || []);
+      }
 
       setPredictedWinner("");
       setPredictedTossWinner("");
@@ -452,6 +659,7 @@ function App() {
           <a className="active" href="#home">Home</a>
           <a href="#score">Live Scores</a>
           <a href="#commentary">Commentary</a>
+          <a href="#fan-chat">Fan Chat</a>
         </div>
 
         <div className="connection">
@@ -660,9 +868,11 @@ function App() {
               </h3>
 
               <p>
-                {selectedRealMatch ? "Team" : match?.bowlingTeam === "teamB"
-                  ? "Bowling"
-                  : "Team"}
+                {selectedRealMatch
+                  ? "Team"
+                  : match?.bowlingTeam === "teamB"
+                    ? "Bowling"
+                    : "Team"}
               </p>
             </div>
 
@@ -788,6 +998,70 @@ function App() {
               ))}
             </div>
           )}
+        </section>
+
+        {/* FAN CHAT */}
+        <section className="panel chat-panel" id="fan-chat">
+          <div className="panel-heading">
+            <h2>
+              <MessageCircle size={19} /> Fan Chat
+            </h2>
+
+            <span className="live-label">LIVE CHAT</span>
+          </div>
+
+          <input
+            type="text"
+            placeholder="Enter your username"
+            value={chatUsername}
+            onChange={(e) => setChatUsername(e.target.value)}
+            maxLength={30}
+          />
+
+          <div className="chat-messages">
+            {chatMessages.length === 0 ? (
+              <p className="empty-message">
+                No messages yet. Start the conversation!
+              </p>
+            ) : (
+              chatMessages.map(message => (
+                <div className="chat-message" key={message._id}>
+                  <strong>{message.username}</strong>
+
+                  <p>{message.message}</p>
+
+                  <small>
+                    {new Date(message.createdAt).toLocaleTimeString()}
+                  </small>
+                </div>
+              ))
+            )}
+          </div>
+
+          {chatError && (
+            <p className="prediction-message">
+              {chatError}
+            </p>
+          )}
+
+          <div className="chat-input-row">
+            <input
+              type="text"
+              placeholder="Type your message..."
+              value={chatInput}
+              maxLength={500}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  handleSendChatMessage();
+                }
+              }}
+            />
+
+            <button onClick={handleSendChatMessage}>
+              Send
+            </button>
+          </div>
         </section>
 
         {/* DEMO COMMENTARY AND BALL HISTORY */}
